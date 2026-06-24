@@ -5,6 +5,7 @@ import '../models/upcoming_stream_model.dart';
 import '../services/youtube_service.dart';
 import '../widgets/live_info_card.dart';
 import '../models/channel_model.dart';
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -15,6 +16,14 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState
     extends State<HomeScreen> {
+      List<LiveStreamModel> liveStreams = [];
+
+List<UpcomingStreamModel>
+    upcomingStreams = [];
+
+  String firestoreSyncStatus = "Not Started";
+  String lastSyncTime = "N/A";
+   
       String formatSubscribers(
   String count,
 ) {
@@ -36,18 +45,58 @@ class _HomeScreenState
 
   final YoutubeService youtubeService =
       YoutubeService();
-
+  bool hasSearched = false;
   bool isLoading = false;
 
-  String message = "";
-ChannelModel? channel;
-  LiveStreamModel? liveStream;
+String message = "";
 
-  List<UpcomingStreamModel>
-      upcomingStreams = [];
+  ChannelModel? channel;
+  Map<String, List<UpcomingStreamModel>>
+groupStreamsByDate() {
+  final Map<String, List<UpcomingStreamModel>>
+      grouped = {};
+
+  for (final stream in upcomingStreams) {
+    final dateTime =
+        DateTime.parse(stream.scheduledTime);
+
+    final date =
+        "${dateTime.day.toString().padLeft(2, '0')} "
+        "${_monthName(dateTime.month)} "
+        "${dateTime.year}";
+
+    grouped.putIfAbsent(date, () => []);
+    grouped[date]!.add(stream);
+  }
+
+  return grouped;
+}
+
+String _monthName(int month) {
+  const months = [
+    '',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  return months[month];
+}
   
   Future<void> checkChannel() async {
-    
+    setState(() {
+      hasSearched = true;
+    });
+
     if (controller.text.trim().isEmpty) {
       return;
     }
@@ -56,62 +105,70 @@ ChannelModel? channel;
       isLoading = true;
       channel = null;
       message = "";
-      liveStream = null;
+      liveStreams = [];
       upcomingStreams = [];
+      firestoreSyncStatus = "Syncing...";
     });
 
     try {
-      String? channelId =
-          await youtubeService.getChannelId(
+      final channelId = await youtubeService.getChannelId(
         controller.text.trim(),
       );
-      final channelData =
-    await youtubeService.getChannelDetails(
-  channelId!,
-);
-
-      print(
-          "Found Channel ID: $channelId");
 
       if (channelId == null) {
         setState(() {
           message = "Channel not found";
+          firestoreSyncStatus = "Skipped (Channel not found)";
         });
         return;
       }
-
-      final live =
-          await youtubeService
-              .getLiveDetails(
+      print("STEP A");
+      final channelData = await youtubeService.getChannelDetails(channelId);
+      print("STEP B");
+      final live = await youtubeService.getLiveStreams(
         channelId,
+        channelName: controller.text.trim(),
       );
+      print("STEP C");
+      print("LIVE COUNT => ${live.length}");
+      final upcoming = await youtubeService.getUpcomingStreams(channelId);
 
-      final upcoming =
-          await youtubeService
-              .getUpcomingStreams(
-        channelId,
-      );
-      final filteredUpcoming =
-    upcoming.where((stream) {
-  final scheduledTime =
-      DateTime.parse(
-        stream.scheduledTime,
-      );
+      print("STEP D");
+      print("UPCOMING COUNT => ${upcoming.length}");
 
-  return scheduledTime.isAfter(
-    DateTime.now(),
-  );
-}).toList();
-    print("Upcoming Count: ${upcoming.length}");
+      final filteredUpcoming = upcoming.where((stream) {
+        if (stream.scheduledTime.isEmpty) {
+          return false;
+        }
+
+        final scheduledTime = DateTime.parse(stream.scheduledTime);
+        return scheduledTime.isAfter(DateTime.now());
+      }).toList();
+
+      // Automatically trigger scheduled streams status check
+      try {
+        await youtubeService.checkScheduledStreamsStatus();
+      } catch (e) {
+        print("Failed to check scheduled streams status: $e");
+      }
+
       setState(() {
-  channel = channelData;
-  liveStream = live;
-  upcomingStreams = filteredUpcoming;
-  message = "";
-});
+        channel = channelData;
+        liveStreams = live;
+        upcomingStreams = filteredUpcoming;
+        if (live.isEmpty) {
+          firestoreSyncStatus = "No active streams found (Skipped)";
+        } else {
+          firestoreSyncStatus = "Successfully Synced";
+        }
+        lastSyncTime = DateFormat('hh:mm:ss a').format(DateTime.now());
+        message = "";
+      });
     } catch (e) {
       setState(() {
         message = e.toString();
+        firestoreSyncStatus = "Failed: $e";
+        lastSyncTime = DateFormat('hh:mm:ss a').format(DateTime.now());
       });
     } finally {
       setState(() {
@@ -207,7 +264,6 @@ ChannelModel? channel;
     ),
   );
 }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -309,7 +365,7 @@ ChannelModel? channel;
               ),
 
               Text(
-                "${liveStream != null ? 1 : 0} Live Stream",
+                "${liveStreams.length} Live Streams",
               ),
 
               Text(
@@ -321,22 +377,67 @@ ChannelModel? channel;
       ),
     ),
   ),
-                    const Text(
-  "🔴 LIVE",
-  style: TextStyle(
-    fontSize: 22,
-    fontWeight: FontWeight.bold,
-  ),
-),
-
-const SizedBox(height: 10),
-
-if (liveStream != null)
-  LiveInfoCard(
-    stream: liveStream!,
-  )
-else
   Card(
+    elevation: 4,
+    margin: const EdgeInsets.only(bottom: 20),
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.dashboard, color: Colors.blue),
+              SizedBox(width: 8),
+              Text(
+                "Firestore Sync Diagnostics",
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 20),
+          Text("Live Stream Count: ${liveStreams.length}", style: const TextStyle(fontSize: 15)),
+          const SizedBox(height: 6),
+          Text("Live Video IDs: ${liveStreams.isEmpty ? 'None' : liveStreams.map((s) => s.videoId).join(', ')}", style: const TextStyle(fontSize: 15)),
+          const SizedBox(height: 6),
+          Text("Firestore Sync Status: $firestoreSyncStatus", style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+          const SizedBox(height: 6),
+          Text("Last Sync Time: $lastSyncTime", style: const TextStyle(fontSize: 15)),
+        ],
+      ),
+    ),
+  ),
+                    if (hasSearched) ...[
+  const Text(
+    "🔴 LIVE",
+    style: TextStyle(
+      fontSize: 22,
+      fontWeight: FontWeight.bold,
+    ),
+  ),
+
+  const SizedBox(height: 10),
+
+  if (liveStreams.isNotEmpty)
+  Column(
+  children: liveStreams
+      .map(
+        (stream) => Padding(
+          padding: const EdgeInsets.only(
+            bottom: 12,
+          ),
+          child: LiveInfoCard(
+            stream: stream,
+          ),
+        ),
+      )
+      .toList(),
+)
+else
+  const Card(
     child: Padding(
       padding: EdgeInsets.all(16),
       child: Row(
@@ -347,58 +448,73 @@ else
           ),
           SizedBox(width: 10),
           Text(
-            "Channel is not live currently",
-            style: TextStyle(
-              fontSize: 16,
-            ),
+            "No active live streams found",
           ),
         ],
       ),
     ),
   ),
+  const SizedBox(height: 20),
 
-                    const Text(
-  "📅 UPCOMING STREAMS",
-  style: TextStyle(
-    fontSize: 22,
-    fontWeight: FontWeight.bold,
+  const Text(
+    " UPCOMING STREAMS",
+    style: TextStyle(
+      fontSize: 22,
+      fontWeight: FontWeight.bold,
+    ),
   ),
+
+  const SizedBox(height: 10),
+
+  if (upcomingStreams.isNotEmpty)
+  ...groupStreamsByDate()
+      .entries
+      .map(
+        (entry) => Column(
+          crossAxisAlignment:
+              CrossAxisAlignment.start,
+          children: [
+
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(
+                vertical: 12,
+              ),
+              child: Text(
+                " ${entry.key}",
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight:
+                      FontWeight.bold,
+                ),
+              ),
+            ),
+
+            ...entry.value.map(
+              (stream) =>
+                  buildUpcomingCard(stream),
+            ),
+          ],
+        ),
+      )
+  else
+    Card(
+      child: Padding(
+        padding: EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const Icon(
+  Icons.schedule,
+  color: Colors.orange,
+  size: 30,
 ),
-
-const SizedBox(height: 10),
-
-if (upcomingStreams.isNotEmpty)
-
-  ...upcomingStreams.map(
-    (stream) =>
-        buildUpcomingCard(stream),
-  )
-
-else
-
-  Card(
-    child: Padding(
-      padding:
-          const EdgeInsets.all(16),
-      child: Row(
-        children: const [
-          Icon(
-            Icons.schedule,
-            color: Colors.grey,
-          ),
-
-          SizedBox(width: 10),
-
-          Text(
-            "No scheduled videos",
-            style: TextStyle(
-              fontSize: 16,
-            ),
-          ),
-        ],
+            SizedBox(width: 10),
+            Text("No scheduled videos"),
+          ],
+        ),
       ),
     ),
-  ),
+]
                   ],
                 ),
               ),
