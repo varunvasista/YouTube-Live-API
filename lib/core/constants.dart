@@ -1,5 +1,5 @@
 class Constants {
-  static const String apiKey = "AIzaSyCvZxA1FYgYcDNOdvUyOM-58_tyKMRc_14";
+  static const String apiKey = "AIzaSyAnQxlPFm7vBRmcr_Tzahjow98aqLph0yM";
 
   static const String searchUrl =
       "https://www.googleapis.com/youtube/v3/search";

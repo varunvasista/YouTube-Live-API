@@ -49,7 +49,7 @@ class FirestoreService {
           "scheduledTime": stream.scheduledTime,
           "channelId": stream.channelId,
           "channelName": stream.channelName,
-          "status": "upcoming",
+          "status": stream.liveBroadcastContent == "none"? "ended": stream.liveBroadcastContent, 
           "updatedAt": FieldValue.serverTimestamp(),
         };
 
@@ -327,7 +327,7 @@ class FirestoreService {
       final String liveBroadcastContent = snippet["liveBroadcastContent"] ?? "none";
 
       if (liveBroadcastContent == "upcoming") {
-        status = "scheduled";
+        status = "upcoming";
       } else if (liveBroadcastContent == "live") {
         status = "live";
       } else {
@@ -355,13 +355,14 @@ class FirestoreService {
       
       // 1. Read all documents from scheduled_streams that are not ended
       final snapshot = await _firestore
-          .collection('scheduled_streams')
-          .where('status', whereIn: ['scheduled', 'live', 'upcoming'])
-          .get();
+    .collection('scheduled_streams')
+    .where('status', whereIn: ['live', 'upcoming'])
+    .get();
 
-      final docs = snapshot.docs;
-      print("FIRESTORE_SERVICE: Found ${docs.length} streams to check status for.");
-      if (docs.isEmpty) return;
+    final docs = snapshot.docs;
+
+    print("FIRESTORE_SERVICE: Found ${docs.length} streams to check status for.");
+     if (docs.isEmpty) return;
 
       final videoIds = docs.map((doc) => doc.id).toList();
 

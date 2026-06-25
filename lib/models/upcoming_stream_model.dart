@@ -6,17 +6,18 @@ class UpcomingStreamModel {
   final String description;
   final String channelId;
   final String channelName;
+  final String liveBroadcastContent;
 
   UpcomingStreamModel({
-    required this.title,
-    required this.videoId,
-    required this.thumbnail,
-    required this.scheduledTime,
-    required this.description,
-    required this.channelId,
-    required this.channelName,
-  });
-
+  required this.title,
+  required this.videoId,
+  required this.thumbnail,
+  required this.scheduledTime,
+  required this.description,
+  required this.channelId,
+  required this.channelName,
+  required this.liveBroadcastContent,
+});
   factory UpcomingStreamModel.fromJson(
     Map<String, dynamic> json,
   ) {
@@ -33,6 +34,8 @@ class UpcomingStreamModel {
       description: json["snippet"]?["description"] ?? "",
       channelId: json["snippet"]?["channelId"] ?? "",
       channelName: json["snippet"]?["channelTitle"] ?? "",
+      liveBroadcastContent:
+    json["snippet"]?["liveBroadcastContent"] ?? "none",
     );
   }
 
@@ -47,6 +50,7 @@ class UpcomingStreamModel {
       description: map["description"] ?? "",
       channelId: map["channelId"] ?? "",
       channelName: map["channelName"] ?? "",
+      liveBroadcastContent: map["status"] ?? "none",
     );
   }
 
@@ -59,7 +63,7 @@ class UpcomingStreamModel {
       "scheduledTime": scheduledTime,
       "channelId": channelId,
       "channelName": channelName,
-      "status": "upcoming",
+      "status": liveBroadcastContent == "none"? "ended": liveBroadcastContent,
     };
   }
 }
